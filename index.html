@@ -549,7 +549,13 @@ body:not(.billing-master-on) td.billing-master-field { display:none !important; 
       <h3 id="ledger-queue-title" style="margin:0;font-size:17px">📥 台帳から届いた伝票</h3>
       <button type="button" onclick="closeLedgerQueueModal()" style="border:1px solid #ddd;background:#f7f7f7;border-radius:8px;padding:6px 12px;cursor:pointer">閉じる</button>
     </div>
-    <p style="font-size:13px;color:#666;margin:0 0 12px;line-height:1.5">タブレットの「伝票を発行」で送られた内容です。1件ずつ取り込むか、ロットごとに一括発行してまとめて印刷できます。</p>
+    <p style="font-size:13px;color:#666;margin:0 0 10px;line-height:1.5">タブレットの「伝票を発行」で送られた内容です。1件ずつ取り込むか、ロットごとに一括発行してまとめて印刷できます。不要な分はチェックしてまとめて取消もできます。</p>
+    <div id="ledger-queue-select-bar" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:8px 10px;background:#f5f7fa;border:1px solid #e0e6ef;border-radius:8px">
+      <button type="button" onclick="toggleAllLedgerQueueChecks(true)" style="padding:6px 10px;border:1px solid #ccd6e8;border-radius:7px;background:#fff;cursor:pointer;font-size:12px">すべて選択</button>
+      <button type="button" onclick="toggleAllLedgerQueueChecks(false)" style="padding:6px 10px;border:1px solid #ccd6e8;border-radius:7px;background:#fff;cursor:pointer;font-size:12px">選択解除</button>
+      <span id="ledger-queue-selected-count" style="font-size:12px;color:#555;min-width:4.5em"></span>
+      <button type="button" id="ledger-queue-dismiss-selected" onclick="dismissLedgerQueueSelected()" disabled style="margin-left:auto;padding:7px 12px;border:1px solid #d0a0a0;border-radius:7px;background:#fff5f5;color:#a33;font-weight:700;cursor:pointer;font-size:12px">選択したものを取消</button>
+    </div>
     <div id="ledger-queue-list" style="display:flex;flex-direction:column;gap:8px"></div>
   </div>
 </div>
@@ -1661,14 +1667,19 @@ async function openLedgerQueueModal(){
   try{await purgeProcessedLedgerQueue();}catch(e){}
   const list=await fetchLedgerIssueQueue();
   if(_ledgerQueueFetchFailed){
+    const selectBarFail=document.getElementById('ledger-queue-select-bar');
+    if(selectBarFail)selectBarFail.style.display='none';
     box.innerHTML='<div style="padding:18px;text-align:center;color:#a33;background:#fff6f6;border:1px dashed #e8b4b4;border-radius:8px;line-height:1.6">ネットに接続できないため、キューを読み込めませんでした。<br>つながったら「台帳から取込」を開き直してください。</div>';
     return;
   }
   updateLedgerQueueBadge(list.length);
+  const selectBar=document.getElementById('ledger-queue-select-bar');
   if(!list.length){
+    if(selectBar)selectBar.style.display='none';
     box.innerHTML='<div style="padding:18px;text-align:center;color:#888;background:#fafafa;border:1px dashed #ddd;border-radius:8px">キューは空です</div>';
     return;
   }
+  if(selectBar)selectBar.style.display='flex';
   const groups=groupLedgerQueueByLot(list);
   // ボタンにはロット名を直接書かず、番号で呼ぶ（引用符などで壊れないように）
   window._ledgerBatchLots=groups.map(g=>g[0]);
@@ -1686,12 +1697,16 @@ async function openLedgerQueueModal(){
       const when=(d.at||'').replace('T',' ').slice(0,16);
       const date=deliveryDateLabelFromPending(d.deliveryDate,d.client);
       const names=items.slice(0,4).map(it=>((it.name||it.code||'')+'×'+(it.qty||0))).join('、')+(items.length>4?' …':'');
+      const idAttr=escH(row.id);
       return `<div style="border:1px solid #e5e5e5;border-radius:10px;padding:12px 14px;background:#fff;margin-bottom:8px">
         <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap">
-          <div style="min-width:0;flex:1">
-            <div style="font-weight:700;font-size:15px">${escH(d.client||'（客先不明）')}</div>
-            <div style="font-size:12px;color:#666;margin-top:4px;line-height:1.5">納品日 ${escH(date)}　合計 ${pts}点<br>${escH(when)}${names?('<br>'+escH(names)):''}</div>
-          </div>
+          <label style="display:flex;gap:10px;align-items:flex-start;min-width:0;flex:1;cursor:pointer">
+            <input type="checkbox" class="ledger-q-chk" value="${idAttr}" onchange="updateLedgerQueueSelectBar()" style="margin-top:4px;width:18px;height:18px;flex-shrink:0;accent-color:#1a4a62">
+            <div style="min-width:0;flex:1">
+              <div style="font-weight:700;font-size:15px">${escH(d.client||'（客先不明）')}</div>
+              <div style="font-size:12px;color:#666;margin-top:4px;line-height:1.5">納品日 ${escH(date)}　合計 ${pts}点<br>${escH(when)}${names?('<br>'+escH(names)):''}</div>
+            </div>
+          </label>
           <div style="display:flex;gap:6px;flex-shrink:0">
             <button type="button" onclick="takeLedgerQueueItem('${row.id}')" style="padding:8px 12px;border:none;border-radius:8px;background:#1a4a62;color:#fff;font-weight:700;cursor:pointer">取り込む</button>
             <button type="button" onclick="dismissLedgerQueueItem('${row.id}')" style="padding:8px 12px;border:1px solid #ddd;border-radius:8px;background:#f7f7f7;color:#666;cursor:pointer">取消</button>
@@ -1701,6 +1716,42 @@ async function openLedgerQueueModal(){
     }).join('');
     return `<div style="margin-bottom:14px">${head}${cards}</div>`;
   }).join('');
+  updateLedgerQueueSelectBar();
+}
+function getSelectedLedgerQueueIds(){
+  return [...document.querySelectorAll('#ledger-queue-list input.ledger-q-chk:checked')]
+    .map(el=>String(el.value||'').trim())
+    .filter(Boolean);
+}
+function toggleAllLedgerQueueChecks(on){
+  document.querySelectorAll('#ledger-queue-list input.ledger-q-chk').forEach(el=>{el.checked=!!on;});
+  updateLedgerQueueSelectBar();
+}
+function updateLedgerQueueSelectBar(){
+  const n=getSelectedLedgerQueueIds().length;
+  const btn=document.getElementById('ledger-queue-dismiss-selected');
+  const lab=document.getElementById('ledger-queue-selected-count');
+  if(btn){
+    btn.disabled=!n;
+    btn.style.opacity=n?'1':'.55';
+    btn.style.cursor=n?'pointer':'not-allowed';
+  }
+  if(lab)lab.textContent=n?('選択 '+n+'件'):'';
+}
+async function dismissLedgerQueueSelected(){
+  const ids=getSelectedLedgerQueueIds();
+  if(!ids.length){toast('取り消す件を選んでください','e');return;}
+  if(!confirm('選んだ '+ids.length+' 件をキューから取消しますか？\n（台帳側には残りますが、伝票には取り込みません）'))return;
+  let ok=0,fail=0;
+  for(const id of ids){
+    try{
+      await ledgerFs.collection(ledgerIssueCol()).doc(id).delete();
+      ok++;
+    }catch(e){console.warn(e);fail++;}
+  }
+  toast(fail?('取消 '+ok+'件／失敗 '+fail+'件'):('選んだ '+ok+'件を取消しました'),fail?'e':'');
+  await refreshLedgerQueueBadge();
+  await openLedgerQueueModal();
 }
 function deliveryDateLabelFromPending(raw,client){
   const parsed=parseDeliveryDate(raw);
