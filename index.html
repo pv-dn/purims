@@ -1738,16 +1738,33 @@ function updateLedgerQueueSelectBar(){
   }
   if(lab)lab.textContent=n?('選択 '+n+'件'):'';
 }
+async function dismissLedgerQueueDoc(id){
+  if(!id)return false;
+  const ref=ledgerFs.collection(ledgerIssueCol()).doc(id);
+  // ルールで delete が弾かれても、status=dismissed なら一覧から消える
+  try{
+    await ref.update({status:'dismissed',dismissedAt:new Date().toISOString()});
+  }catch(e){
+    console.warn('dismiss update',e);
+    try{
+      await ref.delete();
+      return true;
+    }catch(e2){
+      console.warn('dismiss delete',e2);
+      return false;
+    }
+  }
+  try{await ref.delete();}catch(e){console.warn('dismiss delete after update',e);}
+  return true;
+}
 async function dismissLedgerQueueSelected(){
   const ids=getSelectedLedgerQueueIds();
   if(!ids.length){toast('取り消す件を選んでください','e');return;}
   if(!confirm('選んだ '+ids.length+' 件をキューから取消しますか？\n（台帳側には残りますが、伝票には取り込みません）'))return;
   let ok=0,fail=0;
   for(const id of ids){
-    try{
-      await ledgerFs.collection(ledgerIssueCol()).doc(id).delete();
-      ok++;
-    }catch(e){console.warn(e);fail++;}
+    if(await dismissLedgerQueueDoc(id))ok++;
+    else fail++;
   }
   toast(fail?('取消 '+ok+'件／失敗 '+fail+'件'):('選んだ '+ok+'件を取消しました'),fail?'e':'');
   await refreshLedgerQueueBadge();
@@ -1831,9 +1848,13 @@ async function issueSlipSilentFromPending(pending){
 }
 async function markLedgerQueueConsumed(id,extra){
   if(!id)return;
+  const ref=ledgerFs.collection(ledgerIssueCol()).doc(id);
+  try{
+    await ref.update({status:'consumed',consumedAt:new Date().toISOString(),...(extra&&typeof extra==='object'?extra:{})});
+  }catch(e){console.warn('consume update',e);}
   try{
     // 処理済みは残さず削除（古いキューが溜まらないように）
-    await ledgerFs.collection(ledgerIssueCol()).doc(id).delete();
+    await ref.delete();
   }catch(e){console.warn('consume pending',e);}
 }
 /** 取り込み済み・取消済みのキューをクラウドから削除（導入前の掃除＋今後のメンテ） */
@@ -1930,11 +1951,14 @@ async function issueAndPrintLedgerLot(lotKey){
 }
 async function dismissLedgerQueueItem(id){
   if(!id||!confirm('このキューを取消しますか？\n（台帳側には残りますが、伝票には取り込みません）'))return;
-  try{
-    await ledgerFs.collection(ledgerIssueCol()).doc(id).delete();
+  const ok=await dismissLedgerQueueDoc(id);
+  if(ok){
     toast('キューから取消しました');
+    await refreshLedgerQueueBadge();
     await openLedgerQueueModal();
-  }catch(e){console.warn(e);toast('取消に失敗しました','e');}
+  }else{
+    toast('取消に失敗しました。ネット接続を確認してください','e');
+  }
 }
 async function takeLedgerQueueItem(id){
   if(!id)return;
@@ -2006,7 +2030,7 @@ async function applyLedgerIssuePayload(pending,cloudKey){
   try{renderItems();}catch(e){}
   try{updateSkipButtons();}catch(e){}
   if(cloudKey){
-    try{await ledgerFs.collection(ledgerIssueCol()).doc(cloudKey).delete();}catch(e){console.warn('consume pending',e);}
+    try{await markLedgerQueueConsumed(cloudKey);}catch(e){console.warn('consume pending',e);}
   }
   toast('台帳から数量を取り込みました'+(currentLotNo?'（ロット '+currentLotNo+'）':''));
   return true;

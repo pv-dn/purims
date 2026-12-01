@@ -1,4 +1,4 @@
-const CACHE_NAME = 'purims-v20261201-queue-select-dismiss';
+const CACHE_NAME = 'purims-v20261201-queue-dismiss-fix';
 const SHELL = ['./', './index.html'];
 
 self.addEventListener('install', event => {
